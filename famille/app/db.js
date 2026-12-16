@@ -1,0 +1,171 @@
+'use strict';
+// Stockage SQLite (fichier /data/famille.db, inclus dans les sauvegardes HA).
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data-dev');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const db = new DatabaseSync(path.join(DATA_DIR, 'famille.db'));
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+
+// ---------- Migrations (une par version de schéma, jamais modifiées après publication) ----------
+const MIGRATIONS = [
+  `CREATE TABLE users (
+     id TEXT PRIMARY KEY,
+     login TEXT,
+     display_name TEXT NOT NULL,
+     color TEXT,
+     last_seen_version TEXT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     last_seen_at TEXT
+   );
+   CREATE TABLE feedback (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     type TEXT NOT NULL DEFAULT 'idee',
+     priority TEXT NOT NULL DEFAULT 'souhaitable',
+     status TEXT NOT NULL DEFAULT 'nouveau',
+     description TEXT NOT NULL,
+     screen TEXT,
+     planned_version TEXT,
+     author_id TEXT REFERENCES users(id),
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE TABLE feedback_votes (
+     feedback_id INTEGER NOT NULL REFERENCES feedback(id) ON DELETE CASCADE,
+     user_id TEXT NOT NULL REFERENCES users(id),
+     PRIMARY KEY (feedback_id, user_id)
+   );
+   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);`,
+];
+
+db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)');
+const current = Number(db.prepare("SELECT value FROM meta WHERE key='schema'").get()?.value || 0);
+for (let v = current; v < MIGRATIONS.length; v++) {
+  db.exec('BEGIN');
+  try {
+    db.exec(MIGRATIONS[v]);
+    db.prepare("INSERT INTO meta(key,value) VALUES('schema',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(v + 1));
+    db.exec('COMMIT');
+    console.log(`Base de données : migration ${v + 1} appliquée`);
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
+// ---------- Utilisateurs ----------
+const PALETTE = ['#2f6fdb', '#d9467a', '#2e9e6b', '#e08a1e', '#7a4fd6', '#1f9bb3', '#c2452d', '#6b7a3a'];
+const TYPES = ['bug', 'idee', 'changement'];
+const PRIORITIES = ['genant', 'souhaitable', 'un_jour'];
+const STATUSES = ['nouveau', 'accepte', 'prevu', 'fait', 'abandonne'];
+
+function touchUser(id, login, displayName) {
+  const existing = db.prepare('SELECT * FROM users WHERE id=?').get(id);
+  if (existing) {
+    db.prepare("UPDATE users SET login=?, last_seen_at=datetime('now') WHERE id=?").run(login, id);
+    return { ...existing, login };
+  }
+  const n = db.prepare('SELECT COUNT(*) c FROM users').get().c;
+  db.prepare("INSERT INTO users(id, login, display_name, color, last_seen_at) VALUES(?,?,?,?,datetime('now'))")
+    .run(id, login, displayName, PALETTE[n % PALETTE.length]);
+  return db.prepare('SELECT * FROM users WHERE id=?').get(id);
+}
+function updateUser(id, { display_name, color }) {
+  if (typeof display_name === 'string' && display_name.trim()) {
+    db.prepare('UPDATE users SET display_name=? WHERE id=?').run(display_name.trim().slice(0, 40), id);
+  }
+  if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)) {
+    db.prepare('UPDATE users SET color=? WHERE id=?').run(color, id);
+  }
+  return db.prepare('SELECT * FROM users WHERE id=?').get(id);
+}
+function setSeenVersion(id, v) { db.prepare('UPDATE users SET last_seen_version=? WHERE id=?').run(v, id); }
+function listUsers() { return db.prepare('SELECT id, display_name, color FROM users ORDER BY created_at').all(); }
+
+// ---------- Retours d'expérience ----------
+const FEEDBACK_SELECT = `
+  SELECT f.*, u.display_name AS author_name, u.color AS author_color,
+    (SELECT COUNT(*) FROM feedback_votes v WHERE v.feedback_id=f.id) AS votes,
+    EXISTS(SELECT 1 FROM feedback_votes v WHERE v.feedback_id=f.id AND v.user_id=?) AS my_vote
+  FROM feedback f LEFT JOIN users u ON u.id=f.author_id`;
+const PRIO_ORDER = "CASE f.priority WHEN 'genant' THEN 0 WHEN 'souhaitable' THEN 1 ELSE 2 END";
+
+function getFeedback(id, userId) { return db.prepare(`${FEEDBACK_SELECT} WHERE f.id=?`).get(userId, id) || null; }
+function listFeedback(filter, userId) {
+  const where = filter === 'faits' ? "WHERE f.status IN ('fait','abandonne')"
+    : filter === 'tous' ? '' : "WHERE f.status NOT IN ('fait','abandonne')";
+  return db.prepare(`${FEEDBACK_SELECT} ${where} ORDER BY ${PRIO_ORDER}, votes DESC, f.created_at DESC`).all(userId);
+}
+function countOpenFeedback() {
+  return db.prepare("SELECT COUNT(*) c FROM feedback WHERE status NOT IN ('fait','abandonne')").get().c;
+}
+function createFeedback(userId, b) {
+  const r = db.prepare('INSERT INTO feedback(type, priority, description, screen, author_id) VALUES(?,?,?,?,?)').run(
+    TYPES.includes(b.type) ? b.type : 'idee',
+    PRIORITIES.includes(b.priority) ? b.priority : 'souhaitable',
+    String(b.description).trim().slice(0, 4000),
+    b.screen ? String(b.screen).slice(0, 60) : null,
+    userId);
+  return getFeedback(Number(r.lastInsertRowid), userId);
+}
+function updateFeedback(id, b, userId) {
+  if (!getFeedback(id, userId)) return null;
+  const sets = []; const vals = [];
+  if (STATUSES.includes(b.status)) { sets.push('status=?'); vals.push(b.status); }
+  if (PRIORITIES.includes(b.priority)) { sets.push('priority=?'); vals.push(b.priority); }
+  if (TYPES.includes(b.type)) { sets.push('type=?'); vals.push(b.type); }
+  if (typeof b.description === 'string' && b.description.trim()) { sets.push('description=?'); vals.push(b.description.trim().slice(0, 4000)); }
+  if (b.planned_version !== undefined) { sets.push('planned_version=?'); vals.push(b.planned_version ? String(b.planned_version).slice(0, 20) : null); }
+  if (sets.length) {
+    db.prepare(`UPDATE feedback SET ${sets.join(', ')}, updated_at=datetime('now') WHERE id=?`).run(...vals, id);
+  }
+  return getFeedback(id, userId);
+}
+function toggleVote(id, userId) {
+  if (!getFeedback(id, userId)) return null;
+  const has = db.prepare('SELECT 1 FROM feedback_votes WHERE feedback_id=? AND user_id=?').get(id, userId);
+  if (has) db.prepare('DELETE FROM feedback_votes WHERE feedback_id=? AND user_id=?').run(id, userId);
+  else db.prepare('INSERT INTO feedback_votes(feedback_id, user_id) VALUES(?,?)').run(id, userId);
+  return getFeedback(id, userId);
+}
+function deleteFeedback(id) { db.prepare('DELETE FROM feedback WHERE id=?').run(id); }
+
+const LABELS = {
+  type: { bug: 'Bug', idee: 'Idée', changement: 'Changement' },
+  priority: { genant: 'Gênant', souhaitable: 'Souhaitable', un_jour: 'Un jour' },
+  status: { nouveau: 'Nouveau', accepte: 'Accepté', prevu: 'Prévu', fait: 'Fait', abandonne: 'Abandonné' },
+};
+function frDate(sqlDate) {
+  const d = new Date(sqlDate.replace(' ', 'T') + 'Z');
+  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Paris' });
+}
+function exportFeedbackText(version) {
+  const items = listFeedback('ouverts', '');
+  const today = new Date().toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' });
+  const lines = [`Appli Famille v${version} — ${items.length} retour(s) ouvert(s) au ${today}`, ''];
+  for (const f of items) {
+    const meta = [LABELS.type[f.type], LABELS.priority[f.priority], LABELS.status[f.status]];
+    if (f.planned_version) meta.push(`prévu v${f.planned_version}`);
+    lines.push(`#${f.id} [${meta.join(' · ')}] écran : ${f.screen || '?'} — ${f.author_name || '?'}, ${frDate(f.created_at)}${f.votes ? ` — ${f.votes} vote(s)` : ''}`);
+    lines.push(f.description, '');
+  }
+  if (!items.length) lines.push('Aucun retour ouvert.');
+  return lines.join('\n');
+}
+
+// ---------- Export complet ----------
+function dumpAll() {
+  const out = {};
+  for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all()) {
+    out[name] = db.prepare(`SELECT * FROM "${name}"`).all();
+  }
+  return out;
+}
+
+function close() { try { db.close(); } catch {} }
+
+module.exports = {
+  touchUser, updateUser, setSeenVersion, listUsers,
+  listFeedback, countOpenFeedback, createFeedback, updateFeedback, toggleVote, deleteFeedback,
+  exportFeedbackText, dumpAll, close,
+};

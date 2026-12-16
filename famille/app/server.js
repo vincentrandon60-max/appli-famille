@@ -1,0 +1,239 @@
+'use strict';
+// Appli Famille — serveur de l'add-on Home Assistant.
+// Aucune dépendance externe : HTTP natif + SQLite intégré à Node.
+
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const db = require('./db');
+
+const PORT = Number(process.env.PORT || 8099);
+const DEV = process.env.DEV === '1';
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const CHANGELOG = [path.join(__dirname, 'CHANGELOG.md'), path.join(__dirname, '..', 'CHANGELOG.md')].find((f) => fs.existsSync(f));
+const VERSION = readVersion();
+const INGRESS_IP = '172.30.32.2';
+const SUPERVISOR_TOKEN = process.env.SUPERVISOR_TOKEN || '';
+
+function readVersion() {
+  try {
+    const txt = fs.readFileSync(CHANGELOG, 'utf8');
+    const m = txt.match(/^##\s+([0-9][0-9.]*)/m);
+    return m ? m[1] : '0.0.0';
+  } catch { return '0.0.0'; }
+}
+
+// ---------- Temps réel (Server-Sent Events) ----------
+const clients = new Set();
+function broadcast(topic) {
+  const msg = `data: ${JSON.stringify({ topic, at: Date.now() })}\n\n`;
+  for (const res of clients) { try { res.write(msg); } catch { /* client parti */ } }
+}
+setInterval(() => { for (const res of clients) { try { res.write(': ping\n\n'); } catch {} } }, 25000);
+
+// ---------- Utilitaires HTTP ----------
+function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
+  const data = (typeof body === 'string' || Buffer.isBuffer(body)) ? body : JSON.stringify(body);
+  res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', ...extra });
+  res.end(data);
+}
+function fail(res, status, message) { send(res, status, { error: message }); }
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > 1_000_000) { reject(new Error('Requête trop grosse')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      catch { reject(new Error('JSON invalide')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+function currentUser(req) {
+  const id = req.headers['x-remote-user-id'] || (DEV ? (req.headers['x-dev-user'] || 'dev-vincent') : null);
+  if (!id) return null;
+  const name = req.headers['x-remote-user-name'] || id;
+  let display = req.headers['x-remote-user-display-name'] || name;
+  try { display = decodeURIComponent(display); } catch {}
+  if (DEV && !req.headers['x-remote-user-display-name']) display = id === 'dev-laura' ? 'Laura' : 'Vincent';
+  return db.touchUser(String(id), String(name), String(display));
+}
+
+// ---------- Météo depuis Home Assistant ----------
+let weatherCache = { at: 0, data: null };
+const CONDITIONS = {
+  'clear-night': 'Nuit claire', cloudy: 'Nuageux', exceptional: 'Exceptionnel', fog: 'Brouillard',
+  hail: 'Grêle', lightning: 'Orage', 'lightning-rainy': 'Orage et pluie', partlycloudy: 'Éclaircies',
+  pouring: 'Forte pluie', rainy: 'Pluie', snowy: 'Neige', 'snowy-rainy': 'Pluie et neige',
+  sunny: 'Ensoleillé', windy: 'Venteux', 'windy-variant': 'Venteux et nuageux',
+};
+async function getWeather() {
+  if (!SUPERVISOR_TOKEN) return null;
+  if (Date.now() - weatherCache.at < 10 * 60 * 1000) return weatherCache.data;
+  try {
+    const r = await fetch('http://supervisor/core/api/states', {
+      headers: { Authorization: `Bearer ${SUPERVISOR_TOKEN}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!r.ok) throw new Error(String(r.status));
+    const states = await r.json();
+    const w = states.find((s) => s.entity_id.startsWith('weather.'));
+    const outdoor = states.find((s) => /ext[ée]rieur/i.test(s.attributes?.friendly_name || '')
+      && s.attributes?.device_class === 'temperature' && !isNaN(parseFloat(s.state)));
+    const data = w ? {
+      condition: CONDITIONS[w.state] || w.state,
+      temperature: w.attributes.temperature,
+      unit: w.attributes.temperature_unit || '°C',
+      outdoor: outdoor ? { name: outdoor.attributes.friendly_name, value: parseFloat(outdoor.state) } : null,
+    } : null;
+    weatherCache = { at: Date.now(), data };
+    return data;
+  } catch (e) {
+    console.warn('Météo indisponible :', e.message);
+    weatherCache = { at: Date.now() - 8 * 60 * 1000, data: null };
+    return null;
+  }
+}
+
+// ---------- Routes API ----------
+const routes = [];
+function route(method, pattern, handler) {
+  const keys = [];
+  const re = new RegExp('^' + pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
+  routes.push({ method, re, keys, handler });
+}
+
+route('GET', '/api/me', (req, res, user) => {
+  const showNews = user.last_seen_version !== VERSION;
+  send(res, 200, { user, version: VERSION, showNews });
+});
+route('PUT', '/api/me', async (req, res, user) => {
+  const body = await readBody(req);
+  const updated = db.updateUser(user.id, body);
+  broadcast('users');
+  send(res, 200, { user: updated });
+});
+route('POST', '/api/me/news-seen', (req, res, user) => {
+  db.setSeenVersion(user.id, VERSION);
+  send(res, 200, { ok: true });
+});
+route('GET', '/api/users', (req, res) => send(res, 200, { users: db.listUsers() }));
+
+route('GET', '/api/today', async (req, res, user) => {
+  send(res, 200, {
+    weather: await getWeather(),
+    feedbackOpen: db.countOpenFeedback(),
+  });
+});
+
+route('GET', '/api/feedback', (req, res, user, params, url) => {
+  send(res, 200, { items: db.listFeedback(url.searchParams.get('filtre') || 'ouverts', user.id) });
+});
+route('POST', '/api/feedback', async (req, res, user) => {
+  const body = await readBody(req);
+  if (!body.description || !String(body.description).trim()) return fail(res, 400, 'La description est vide.');
+  const item = db.createFeedback(user.id, body);
+  broadcast('feedback');
+  send(res, 201, { item });
+});
+route('PATCH', '/api/feedback/:id', async (req, res, user, p) => {
+  const body = await readBody(req);
+  const item = db.updateFeedback(Number(p.id), body, user.id);
+  if (!item) return fail(res, 404, 'Retour introuvable.');
+  broadcast('feedback');
+  send(res, 200, { item });
+});
+route('POST', '/api/feedback/:id/vote', (req, res, user, p) => {
+  const item = db.toggleVote(Number(p.id), user.id);
+  if (!item) return fail(res, 404, 'Retour introuvable.');
+  broadcast('feedback');
+  send(res, 200, { item });
+});
+route('DELETE', '/api/feedback/:id', (req, res, user, p) => {
+  db.deleteFeedback(Number(p.id));
+  broadcast('feedback');
+  send(res, 200, { ok: true });
+});
+route('GET', '/api/feedback/export', (req, res) => {
+  send(res, 200, { text: db.exportFeedbackText(VERSION) });
+});
+
+route('GET', '/api/changelog', (req, res) => {
+  let txt = '';
+  try { txt = fs.readFileSync(CHANGELOG, 'utf8'); } catch {}
+  send(res, 200, { text: txt, version: VERSION });
+});
+
+route('GET', '/api/export', (req, res) => {
+  const day = new Date().toISOString().slice(0, 10);
+  send(res, 200, JSON.stringify({ app: 'appli-famille', version: VERSION, exportedAt: new Date().toISOString(), data: db.dumpAll() }, null, 2),
+    'application/json; charset=utf-8', { 'Content-Disposition': `attachment; filename="famille-export-${day}.json"` });
+});
+
+route('GET', '/api/events', (req, res) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.write('retry: 5000\n\n');
+  clients.add(res);
+  req.on('close', () => clients.delete(res));
+});
+
+// ---------- Fichiers statiques ----------
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
+function serveStatic(res, pathname) {
+  const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const file = path.normalize(path.join(PUBLIC_DIR, rel));
+  if (!file.startsWith(PUBLIC_DIR)) return fail(res, 403, 'Interdit');
+  fs.readFile(file, (err, data) => {
+    if (err) return fail(res, 404, 'Introuvable');
+    send(res, 200, data, TYPES[path.extname(file)] || 'application/octet-stream');
+  });
+}
+
+// ---------- Serveur ----------
+const server = http.createServer(async (req, res) => {
+  try {
+    const ip = (req.socket.remoteAddress || '').replace('::ffff:', '');
+    if (!DEV && ip !== INGRESS_IP) return fail(res, 403, 'Accès uniquement via Home Assistant');
+
+    const url = new URL(req.url, 'http://localhost');
+    if (!url.pathname.startsWith('/api/')) return serveStatic(res, url.pathname);
+
+    const user = currentUser(req);
+    if (!user) return fail(res, 401, 'Utilisateur Home Assistant inconnu');
+
+    for (const r of routes) {
+      if (r.method !== req.method) continue;
+      const m = url.pathname.match(r.re);
+      if (!m) continue;
+      const params = {};
+      r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); });
+      return await r.handler(req, res, user, params, url);
+    }
+    fail(res, 404, 'Route inconnue');
+  } catch (e) {
+    console.error(e);
+    if (!res.headersSent) fail(res, 500, e.message || 'Erreur interne');
+  }
+});
+
+server.listen(PORT, () => console.log(`Appli Famille ${VERSION} prête sur le port ${PORT}${DEV ? ' (mode dev)' : ''}`));
+
+function stop() {
+  console.log('Arrêt propre…');
+  for (const res of clients) { try { res.end(); } catch {} }
+  server.close(() => { db.close(); process.exit(0); });
+  setTimeout(() => { db.close(); process.exit(0); }, 3000).unref();
+}
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);
