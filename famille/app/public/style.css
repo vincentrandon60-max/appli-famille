@@ -125,3 +125,4 @@ textarea { min-height: 120px; resize: vertical; }
 .md li { margin: 4px 0; }
 .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
 .news { background: var(--accent-soft); border-color: transparent; }
+.badge[hidden] { display: none; }

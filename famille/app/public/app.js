@@ -75,7 +75,7 @@ async function renderToday(view) {
     <p class="date">${dateTxt.charAt(0).toUpperCase() + dateTxt.slice(1)}</p>
     ${w ? `<div class="card"><h2>Météo</h2><div class="row">
         <div class="big">${w.temperature ?? '–'}${esc(w.unit)}</div>
-        <div class="grow">${esc(w.condition)}${w.outdoor ? `<div class="small muted">${esc(w.outdoor.name)} : ${w.outdoor.value} °C</div>` : ''}</div>
+        <div class="grow">${esc(w.condition)}${w.outdoor && w.outdoor.value !== w.temperature ? `<div class="small muted">${esc(w.outdoor.name)} : ${w.outdoor.value} °C</div>` : ''}</div>
       </div></div>` : ''}
     <a class="card row" href="#/retours" style="text-decoration:none;color:inherit">
       <div class="grow"><h2>Retours d'expérience</h2>
