@@ -11,6 +11,7 @@ const LABELS = {
 };
 const ROUTES = {
   aujourdhui: { title: "Aujourd'hui", render: renderToday },
+  courses: { title: 'Courses', render: renderCourses },
   retours: { title: 'Retours', render: renderFeedback },
   nouveautes: { title: 'Nouveautés', render: renderNews },
   reglages: { title: 'Réglages', render: renderSettings },
@@ -45,6 +46,7 @@ async function render() {
   state.route = currentRoute();
   const r = ROUTES[state.route];
   $('#page-title').textContent = r.title;
+  document.body.dataset.route = state.route;
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.route === state.route));
   try { await r.render($('#view')); }
   catch (e) { $('#view').innerHTML = `<div class="card">Oups : ${esc(e.message)}</div>`; }
@@ -62,7 +64,7 @@ async function renderToday(view) {
   const w = t.weather;
   const steps = [
     ['1', 'Socle, Aujourd\'hui, Retours', true],
-    ['2', 'Courses : listes, rayons, favoris', false],
+    ['2', 'Courses : listes, rayons, favoris', true],
     ['3', 'Tâches dynamiques et répartition', false],
     ['4', 'Calendrier, congés, listes liées aux dates', false],
     ['5', 'Jardin, bricolage, carnet d\'entretien', false],
@@ -77,6 +79,10 @@ async function renderToday(view) {
         <div class="big">${w.temperature ?? '–'}${esc(w.unit)}</div>
         <div class="grow">${esc(w.condition)}${w.outdoor && w.outdoor.value !== w.temperature ? `<div class="small muted">${esc(w.outdoor.name)} : ${w.outdoor.value} °C</div>` : ''}</div>
       </div></div>` : ''}
+    ${t.shopping && t.shopping.length ? `<div class="card"><h2>Courses</h2>
+      ${t.shopping.map((l) => `<a class="row shop-sum" href="#/courses" data-list="${l.id}" style="text-decoration:none;color:inherit;padding:6px 0">
+        <span class="grow">${esc(l.name)}</span><span class="${l.remaining ? '' : 'muted'}">${l.remaining ? `<b>${l.remaining}</b> à acheter` : 'rien à acheter'}</span><span>›</span></a>`).join('')}
+    </div>` : ''}
     <a class="card row" href="#/retours" style="text-decoration:none;color:inherit">
       <div class="grow"><h2>Retours d'expérience</h2>
         ${t.feedbackOpen ? `<b>${t.feedbackOpen}</b> retour${t.feedbackOpen > 1 ? 's' : ''} ouvert${t.feedbackOpen > 1 ? 's' : ''}` : 'Aucun retour ouvert'}
@@ -85,6 +91,7 @@ async function renderToday(view) {
     <div class="card"><h2>Bientôt dans l'appli</h2>
       <ul class="upcoming">${steps.map(([n, txt, done]) => `<li class="${done ? 'done' : ''}"><span class="step">${done ? '✓' : n}</span><span>${txt}</span></li>`).join('')}</ul>
     </div>`;
+  view.querySelectorAll('.shop-sum').forEach((a) => a.onclick = () => rememberList(Number(a.dataset.list)));
 }
 
 // ---------- Retours ----------
@@ -225,7 +232,7 @@ async function renderNews(view) {
 
 // ---------- Réglages ----------
 async function renderSettings(view) {
-  const { users } = await api('users');
+  const [{ users }, nt] = await Promise.all([api('users'), api('me/notify').catch(() => ({ prefs: {}, services: [] }))]);
   view.innerHTML = `
     <div class="card"><h2>Mon profil</h2>
       <label class="field" for="s-name">Nom affiché</label>
@@ -238,6 +245,19 @@ async function renderSettings(view) {
       ${users.map((u) => `<div class="row" style="padding:6px 0"><span class="dot" style="background:${esc(u.color)}"></span><span>${esc(u.display_name)}</span></div>`).join('')}
       <p class="small muted">Chaque personne apparaît ici dès sa première ouverture de l'appli depuis son compte Home Assistant.</p>
     </div>
+    <div class="card"><h2>Notifications</h2>
+      ${nt.services.length ? `
+        <label class="field" for="n-svc">Mon téléphone</label>
+        <select id="n-svc"><option value="">— aucune notification —</option>
+          ${nt.services.map((s) => `<option value="${esc(s)}" ${s === nt.prefs.service ? 'selected' : ''}>${esc(s.replace('mobile_app_', '').replace(/_/g, ' '))}</option>`).join('')}</select>
+        <label class="row" style="margin-bottom:14px"><input type="checkbox" id="n-shop" ${nt.prefs.shopping !== false ? 'checked' : ''}>
+          <span>Me prévenir quand l'autre ajoute des courses (regroupé toutes les 1 min 30)</span></label>
+        <div class="actions" style="margin-top:0"><button class="btn secondary grow" id="n-test" type="button">Tester</button>
+          <button class="btn grow" id="n-save" type="button">Enregistrer</button></div>`
+      : '<p class="small muted" style="margin:0">Aucun téléphone trouvé dans Home Assistant (appli Companion requise).</p>'}
+    </div>
+    <a class="card row" href="#/nouveautes" style="text-decoration:none;color:inherit"><span class="grow"><b>Nouveautés</b>
+      <div class="small muted">Ce qui a changé dans chaque version</div></span><span>›</span></a>
     <div class="card"><h2>Données</h2>
       <p class="small muted" style="margin-top:0">Les données restent sur le serveur de la maison et sont incluses dans les sauvegardes Home Assistant.</p>
       <a class="btn secondary block" href="api/export" download style="display:block;text-align:center;text-decoration:none">Exporter mes données (JSON)</a>
@@ -248,6 +268,14 @@ async function renderSettings(view) {
     color = s.dataset.c;
     view.querySelectorAll('.swatch').forEach((x) => x.setAttribute('aria-pressed', String(x === s)));
   });
+  if ($('#n-save')) {
+    const saveNotify = () => api('me/notify', { method: 'PUT', body: { service: $('#n-svc').value, shopping: $('#n-shop').checked } });
+    $('#n-save').onclick = async () => { await saveNotify(); toast('Notifications enregistrées'); };
+    $('#n-test').onclick = async () => {
+      try { await saveNotify(); await api('me/notify/test', { method: 'POST' }); toast('Notification envoyée, regardez votre téléphone'); }
+      catch (e) { toast(e.message); }
+    };
+  }
   $('#s-save').onclick = async () => {
     const { user } = await api('me', { method: 'PUT', body: { display_name: $('#s-name').value, color } });
     state.me = user; toast('Profil enregistré'); render();
@@ -271,9 +299,20 @@ function connectLive() {
   const es = new EventSource('api/events');
   es.onopen = () => $('#live').classList.add('on');
   es.onerror = () => $('#live').classList.remove('on');
-  es.onmessage = () => { if (!$('#sheet').open) render(); };
+  es.onmessage = () => liveRefresh();
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#sheet').open) render(); });
+// pas de rafraîchissement pendant qu'on tape ou qu'une fenêtre est ouverte : on le fait juste après
+let refreshPending = false;
+function busy() {
+  const a = document.activeElement;
+  return $('#sheet').open || (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA'));
+}
+function liveRefresh() {
+  if (busy()) { refreshPending = true; return; }
+  refreshPending = false; render();
+}
+setInterval(() => { if (refreshPending) liveRefresh(); }, 1500);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) liveRefresh(); });
 
 // ---------- Démarrage ----------
 (async function start() {

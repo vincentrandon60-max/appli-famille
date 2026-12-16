@@ -1,5 +1,18 @@
 # Quoi de neuf
 
+## 0.2.0 — 16/12/2026 — Les courses
+
+- Nouvel onglet **Courses** avec trois listes de départ : Courses, Bricolage, Pharmacie. Ajoutez-en autant que vous voulez avec « ＋ ».
+- Ajout rapide avec quantité : « 2 baguettes », « lait x3 », « 500g farine ».
+- Les articles se rangent tout seuls **par rayon**. Si un article est mal rangé, changez son rayon : l'appli s'en souviendra.
+- **Ordre des rayons** réglable comme dans votre magasin (Options de la liste).
+- **Suggestions** : les articles que vous achetez souvent apparaissent en un tap, et l'appli propose des articles pendant que vous tapez.
+- Point de couleur : qui a ajouté quoi.
+- Articles cochés rangés dans « Dans le caddie », puis bouton **Vider les cochés**.
+- **Listes modèles** (ex. « Modèle apéro ») à copier d'un coup dans une vraie liste.
+- **Notifications** : soyez prévenu quand l'autre ajoute des courses (regroupées). À régler dans Réglages → Notifications.
+- Résumé des courses sur l'écran Aujourd'hui. Les Nouveautés sont maintenant dans Réglages.
+
 ## 0.1.1 — 16/12/2026 — Petites corrections
 
 - Le compteur « 0 » ne s'affiche plus sur l'onglet Retours quand il n'y a aucun retour ouvert.

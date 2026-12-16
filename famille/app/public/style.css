@@ -126,3 +126,33 @@ textarea { min-height: 120px; resize: vertical; }
 .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
 .news { background: var(--accent-soft); border-color: transparent; }
 .badge[hidden] { display: none; }
+
+/* ---------- Courses ---------- */
+.chips.small .chip { padding: 4px 11px; font-size: 13px; }
+.chip b { margin-left: 4px; font-size: 12px; opacity: .8; }
+.addbar { display: flex; gap: 8px; margin: 4px 0 8px; }
+.addbar input { margin: 0; }
+.addbar .btn { flex: none; width: 52px; font-size: 22px; padding: 0; }
+.chip.sug { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.aisle { font-size: 13px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 14px 4px 6px; }
+.aisle.row { text-transform: none; letter-spacing: 0; font-size: 14px; }
+.card.list { padding: 0; overflow: hidden; }
+.it { display: flex; align-items: stretch; border-top: 1px solid var(--line); }
+.it:first-child { border-top: 0; }
+.it-main { flex: 1; display: flex; align-items: center; gap: 12px; padding: 12px 6px 12px 14px; border: 0; background: none; text-align: left; cursor: pointer; min-width: 0; }
+.it-more { flex: none; width: 46px; border: 0; background: none; color: var(--muted); font-size: 20px; cursor: pointer; }
+.it-more:disabled { opacity: .25; }
+.check { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--line); }
+.it-name { font-weight: 550; }
+.qty { display: inline-block; font-size: 13px; font-weight: 650; color: var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 0 6px; margin-left: 4px; }
+.it-note { display: block; font-size: 13px; color: var(--muted); }
+.is-checked .check { background: var(--idee); border-color: var(--idee); }
+.is-checked .check::after { content: '✓'; color: #fff; font-size: 14px; display: grid; place-items: center; height: 100%; }
+.is-checked .it-name { text-decoration: line-through; color: var(--muted); }
+.card.list.done { opacity: .75; }
+.small-btn { padding: 6px 10px; font-size: 13px; }
+input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
+label.row { gap: 10px; align-items: flex-start; font-size: 15px; }
+/* sur l'écran Courses, le bouton Signaler se fait discret pour ne pas cacher les articles */
+body[data-route="courses"] .fab { padding: 11px; opacity: .85; }
+body[data-route="courses"] .fab span { display: none; }

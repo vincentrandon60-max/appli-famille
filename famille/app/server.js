@@ -6,6 +6,8 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const db = require('./db');
+const shop = require('./shop');
+const notify = require('./notify');
 
 const PORT = Number(process.env.PORT || 8099);
 const DEV = process.env.DEV === '1';
@@ -130,6 +132,7 @@ route('GET', '/api/today', async (req, res, user) => {
   send(res, 200, {
     weather: await getWeather(),
     feedbackOpen: db.countOpenFeedback(),
+    shopping: shop.summary(),
   });
 });
 
@@ -163,6 +166,70 @@ route('DELETE', '/api/feedback/:id', (req, res, user, p) => {
 });
 route('GET', '/api/feedback/export', (req, res) => {
   send(res, 200, { text: db.exportFeedbackText(VERSION) });
+});
+
+// ---------- Courses ----------
+route('GET', '/api/shop/lists', (req, res) => send(res, 200, { lists: shop.listLists(), aisles: shop.listAisles() }));
+route('POST', '/api/shop/lists', async (req, res, user) => {
+  const list = shop.createList(user.id, await readBody(req));
+  broadcast('shop'); send(res, 201, { list });
+});
+route('PATCH', '/api/shop/lists/:id', async (req, res, user, p) => {
+  const list = shop.updateList(Number(p.id), await readBody(req));
+  if (!list) return fail(res, 404, 'Liste introuvable.');
+  broadcast('shop'); send(res, 200, { list });
+});
+route('DELETE', '/api/shop/lists/:id', (req, res, user, p) => {
+  shop.deleteList(Number(p.id)); broadcast('shop'); send(res, 200, { ok: true });
+});
+route('GET', '/api/shop/lists/:id/items', (req, res, user, p) => {
+  const list = shop.getList(Number(p.id));
+  if (!list) return fail(res, 404, 'Liste introuvable.');
+  send(res, 200, { list, items: shop.listItems(list.id), suggestions: shop.suggestions(list.id) });
+});
+route('GET', '/api/shop/lists/:id/suggest', (req, res, user, p, url) => {
+  send(res, 200, { suggestions: shop.suggestions(Number(p.id), url.searchParams.get('q') || '') });
+});
+route('POST', '/api/shop/lists/:id/items', async (req, res, user, p) => {
+  const body = await readBody(req);
+  const r = shop.addItem(user.id, Number(p.id), body);
+  if (!r) return fail(res, 400, 'Article vide ou liste introuvable.');
+  const list = shop.getList(Number(p.id));
+  if (!r.duplicate && !list.is_template) notify.queueShoppingAdd(user, list, r.item.name);
+  broadcast('shop'); send(res, 201, r);
+});
+route('POST', '/api/shop/lists/:id/clear', (req, res, user, p) => {
+  const n = shop.clearChecked(Number(p.id)); broadcast('shop'); send(res, 200, { removed: n });
+});
+route('POST', '/api/shop/lists/:id/copy-to/:target', (req, res, user, p) => {
+  const n = shop.copyList(Number(p.id), Number(p.target), user.id); broadcast('shop'); send(res, 200, { copied: n });
+});
+route('PATCH', '/api/shop/items/:id', async (req, res, user, p) => {
+  const item = shop.updateItem(Number(p.id), await readBody(req), user.id);
+  if (!item) return fail(res, 404, 'Article introuvable.');
+  broadcast('shop'); send(res, 200, { item });
+});
+route('DELETE', '/api/shop/items/:id', (req, res, user, p) => {
+  shop.deleteItem(Number(p.id)); broadcast('shop'); send(res, 200, { ok: true });
+});
+route('POST', '/api/shop/aisles/:id/move', async (req, res, user, p) => {
+  const { dir } = await readBody(req);
+  const aisles = shop.moveAisle(Number(p.id), dir === 'up' ? 'up' : 'down');
+  broadcast('shop'); send(res, 200, { aisles });
+});
+
+// ---------- Notifications ----------
+route('GET', '/api/me/notify', async (req, res, user) => {
+  send(res, 200, { prefs: notify.prefs(user.id), services: await notify.listNotifyServices() });
+});
+route('PUT', '/api/me/notify', async (req, res, user) => {
+  send(res, 200, { prefs: notify.setPrefs(user.id, await readBody(req)) });
+});
+route('POST', '/api/me/notify/test', async (req, res, user) => {
+  const pr = notify.prefs(user.id);
+  if (!pr.service) return fail(res, 400, 'Choisissez d\'abord votre téléphone.');
+  const ok = await notify.send(pr.service, 'Appli Famille', 'Test réussi : les notifications fonctionnent.');
+  ok ? send(res, 200, { ok }) : fail(res, 502, 'Home Assistant n\'a pas pu envoyer la notification.');
 });
 
 route('GET', '/api/changelog', (req, res) => {

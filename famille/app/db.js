@@ -39,6 +39,51 @@ const MIGRATIONS = [
      PRIMARY KEY (feedback_id, user_id)
    );
    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);`,
+
+  // 0.2.0 — Courses
+  `CREATE TABLE shop_aisles (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     name TEXT NOT NULL UNIQUE,
+     position INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE TABLE shop_lists (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     name TEXT NOT NULL,
+     is_template INTEGER NOT NULL DEFAULT 0,
+     position INTEGER NOT NULL DEFAULT 0,
+     created_by TEXT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE TABLE shop_items (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     list_id INTEGER NOT NULL REFERENCES shop_lists(id) ON DELETE CASCADE,
+     name TEXT NOT NULL,
+     qty TEXT,
+     note TEXT,
+     aisle_id INTEGER REFERENCES shop_aisles(id) ON DELETE SET NULL,
+     checked INTEGER NOT NULL DEFAULT 0,
+     checked_at TEXT,
+     checked_by TEXT,
+     added_by TEXT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE INDEX idx_shop_items_list ON shop_items(list_id, checked);
+   CREATE TABLE shop_catalog (
+     name_key TEXT PRIMARY KEY,
+     name TEXT NOT NULL,
+     aisle_id INTEGER REFERENCES shop_aisles(id) ON DELETE SET NULL,
+     times_added INTEGER NOT NULL DEFAULT 0,
+     times_bought INTEGER NOT NULL DEFAULT 0,
+     last_added TEXT,
+     last_bought TEXT
+   );
+   INSERT INTO shop_aisles(name, position) VALUES
+     ('Fruits et légumes',0),('Boulangerie',1),('Crèmerie',2),('Boucherie et charcuterie',3),('Poissonnerie',4),
+     ('Épicerie salée',5),('Épicerie sucrée',6),('Boissons',7),('Surgelés',8),('Hygiène et beauté',9),
+     ('Entretien',10),('Bébé',11),('Bricolage',12),('Pharmacie',13),('Autre',14);
+   INSERT INTO shop_lists(name, position) VALUES ('Courses',0),('Bricolage',1),('Pharmacie',2);
+   INSERT INTO shop_lists(name, is_template, position) VALUES ('Modèle apéro',1,10);`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)');
@@ -162,10 +207,20 @@ function dumpAll() {
   return out;
 }
 
+// ---------- Réglages (clé / valeur JSON) ----------
+function getSetting(key, fallback = null) {
+  const r = db.prepare('SELECT value FROM settings WHERE key=?').get(key);
+  if (!r) return fallback;
+  try { return JSON.parse(r.value); } catch { return fallback; }
+}
+function setSetting(key, value) {
+  db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, JSON.stringify(value));
+}
+
 function close() { try { db.close(); } catch {} }
 
 module.exports = {
   touchUser, updateUser, setSeenVersion, listUsers,
   listFeedback, countOpenFeedback, createFeedback, updateFeedback, toggleVote, deleteFeedback,
-  exportFeedbackText, dumpAll, close,
+  exportFeedbackText, dumpAll, close, getSetting, setSetting, db,
 };
