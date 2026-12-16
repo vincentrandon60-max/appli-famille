@@ -1,5 +1,23 @@
 # Quoi de neuf
 
+## 0.3.0 — 16/12/2026 — Les tâches intelligentes
+
+- Nouvel onglet **Tâches**, avec trois vues : **Mon plan**, **Toutes** et **Équilibre**.
+- Quatre façons de répéter une tâche :
+  - **Une fois**, avec ou sans date limite.
+  - **Souple** : revient X jours après la dernière fois où elle a été faite.
+  - **Fixe** : revient à date fixe, comme les poubelles.
+  - **Environ** : tous les X jours, sans stress ; elle n'est en retard qu'à +50 %.
+- Pastille de couleur : vert = tranquille, orange = bientôt, rouge = en retard.
+- **Plan du jour** : l'appli remplit votre temps libre avec les tâches les plus urgentes. Le temps se règle avec −15 / +15 pour aujourd'hui, ou dans Réglages pour chaque jour de la semaine.
+- **Répartition équitable** : chaque tâche faite rapporte des points (minutes × pénibilité). Les tâches « qui veut » vont d'abord à celui qui en a le moins cette semaine, et chacun peut dire s'il aime une tâche ou l'évite.
+- **Météo et saisons** : une tâche « temps sec » est reportée s'il pleut, et une tâche saisonnière (tonte, purge des radiateurs) n'apparaît qu'à la bonne période.
+- **Projets** : une tâche peut avoir des sous-tâches (ex. Chambre bébé → peindre, monter le lit).
+- ✓ pour marquer une tâche faite (avec **Annuler** pendant 5 secondes), ⏭ pour la reporter à demain.
+- **14 tâches courantes** à ajouter en un tap pour démarrer, modifiables ensuite.
+- **Résumé du matin** : une notification à l'heure de votre choix avec vos tâches du jour (Réglages → Notifications).
+- Résumé « Mes tâches du jour » sur l'écran Aujourd'hui.
+
 ## 0.2.1 — 16/12/2026 — Pour tous les comptes
 
 - Le menu **Famille** est maintenant visible aussi pour les comptes Home Assistant non administrateurs (comme celui de Laura).

@@ -84,6 +84,57 @@ const MIGRATIONS = [
      ('Entretien',10),('Bébé',11),('Bricolage',12),('Pharmacie',13),('Autre',14);
    INSERT INTO shop_lists(name, position) VALUES ('Courses',0),('Bricolage',1),('Pharmacie',2);
    INSERT INTO shop_lists(name, is_template, position) VALUES ('Modèle apéro',1,10);`,
+
+  // 0.3.0 — Tâches dynamiques
+  `CREATE TABLE chore_categories (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     name TEXT NOT NULL UNIQUE,
+     position INTEGER NOT NULL DEFAULT 0
+   );
+   INSERT INTO chore_categories(name, position) VALUES
+     ('Ménage',0),('Cuisine',1),('Linge',2),('Jardin',3),('Entretien',4),('Bricolage',5),('Administratif',6),('Bébé',7),('Autre',8);
+   CREATE TABLE chores (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     title TEXT NOT NULL,
+     category_id INTEGER REFERENCES chore_categories(id) ON DELETE SET NULL,
+     assignee_id TEXT,
+     mode TEXT NOT NULL DEFAULT 'once',
+     interval_days INTEGER,
+     due_date TEXT,
+     duration_min INTEGER NOT NULL DEFAULT 15,
+     effort INTEGER NOT NULL DEFAULT 1,
+     cond_dry INTEGER NOT NULL DEFAULT 0,
+     season_from INTEGER,
+     season_to INTEGER,
+     notes TEXT,
+     parent_id INTEGER REFERENCES chores(id) ON DELETE CASCADE,
+     done INTEGER NOT NULL DEFAULT 0,
+     last_done_at TEXT,
+     last_done_by TEXT,
+     snoozed_until TEXT,
+     created_by TEXT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE INDEX idx_chores_parent ON chores(parent_id);
+   CREATE TABLE chore_log (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     chore_id INTEGER REFERENCES chores(id) ON DELETE SET NULL,
+     title TEXT NOT NULL,
+     user_id TEXT NOT NULL,
+     done_at TEXT NOT NULL DEFAULT (datetime('now')),
+     minutes INTEGER NOT NULL DEFAULT 0,
+     points INTEGER NOT NULL DEFAULT 0,
+     prev_due TEXT,
+     prev_last_done_at TEXT,
+     prev_last_done_by TEXT,
+     prev_done INTEGER
+   );
+   CREATE TABLE chore_prefs (
+     chore_id INTEGER NOT NULL REFERENCES chores(id) ON DELETE CASCADE,
+     user_id TEXT NOT NULL,
+     pref INTEGER NOT NULL,
+     PRIMARY KEY (chore_id, user_id)
+   );`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)');

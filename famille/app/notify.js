@@ -26,12 +26,13 @@ async function listNotifyServices() {
 }
 
 function prefs(userId) {
-  return { service: null, shopping: true, ...db.getSetting('notify:' + userId, {}) };
+  return { service: null, shopping: true, morning: null, ...db.getSetting('notify:' + userId, {}) };
 }
 function setPrefs(userId, p) {
   const cur = prefs(userId);
   if (p.service !== undefined) cur.service = p.service ? String(p.service).replace(/[^a-z0-9_]/gi, '') : null;
   if (p.shopping !== undefined) cur.shopping = !!p.shopping;
+  if (p.morning !== undefined) cur.morning = /^\d{2}:\d{2}$/.test(p.morning || '') ? p.morning : null;
   db.setSetting('notify:' + userId, cur);
   return cur;
 }

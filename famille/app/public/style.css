@@ -156,3 +156,21 @@ label.row { gap: 10px; align-items: flex-start; font-size: 15px; }
 /* sur l'écran Courses, le bouton Signaler se fait discret pour ne pas cacher les articles */
 body[data-route="courses"] .fab { padding: 11px; opacity: .85; }
 body[data-route="courses"] .fab span { display: none; }
+
+/* ---------- Tâches ---------- */
+.urg { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--idee); }
+.urg.soon { background: var(--warn); }
+.urg.late { background: var(--bug); }
+.urg.off { background: var(--line); }
+.dot.any { background: transparent; border: 2px dashed var(--muted); width: 12px; height: 12px; }
+.done-btn { color: var(--idee); font-size: 22px; font-weight: 700; }
+.bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 10px; }
+.bar span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.toast-btn { margin-left: 10px; border: 0; background: transparent; color: var(--accent); font-weight: 700; cursor: pointer; }
+details summary { cursor: pointer; }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 14px; }
+.days label { display: flex; flex-direction: column; align-items: center; font-size: 12px; color: var(--muted); }
+.days input { margin: 4px 0 0; padding: 8px 2px; text-align: center; }
+input[type="date"], input[type="time"] { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 11px; background: var(--card); margin-bottom: 14px; }
+.tabbar a span { font-size: 11px; }
+.md li.sub { margin-left: 18px; list-style: circle; }

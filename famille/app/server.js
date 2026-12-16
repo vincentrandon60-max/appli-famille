@@ -8,6 +8,8 @@ const path = require('node:path');
 const db = require('./db');
 const shop = require('./shop');
 const notify = require('./notify');
+const chores = require('./chores');
+const ha = require('./ha');
 
 const PORT = Number(process.env.PORT || 8099);
 const DEV = process.env.DEV === '1';
@@ -133,6 +135,7 @@ route('GET', '/api/today', async (req, res, user) => {
     weather: await getWeather(),
     feedbackOpen: db.countOpenFeedback(),
     shopping: shop.summary(),
+    tasks: await myPlan(user.id),
   });
 });
 
@@ -218,12 +221,92 @@ route('POST', '/api/shop/aisles/:id/move', async (req, res, user, p) => {
   broadcast('shop'); send(res, 200, { aisles });
 });
 
+// ---------- Tâches ----------
+async function myPlan(userId) {
+  const p = await chores.planAll();
+  const mine = p.plan[userId] || { items: [], used: 0, capacity: 0 };
+  const late = p.overflow.filter((c) => c.status === 'late' && (!c.assignee_id || c.assignee_id === userId)).length;
+  return { capacity: mine.capacity, used: mine.used, items: mine.items.map((c) => ({ id: c.id, title: c.title, duration_min: c.duration_min, status: c.status, label: c.label })), overflowLate: late };
+}
+route('GET', '/api/chores', async (req, res) => {
+  const { ctx, chores: list } = await chores.listAll();
+  send(res, 200, { chores: list, categories: chores.listCategories(), users: db.listUsers(), today: ctx.today, rain: ctx.rain });
+});
+route('POST', '/api/chores', async (req, res, user) => {
+  const id = chores.create(user.id, await readBody(req));
+  if (!id) return fail(res, 400, 'Il faut au moins un nom de tâche.');
+  broadcast('chores'); send(res, 201, { chore: await chores.getOne(id) });
+});
+route('POST', '/api/chores/starters', (req, res, user) => {
+  const n = chores.addStarters(user.id); broadcast('chores'); send(res, 200, { added: n });
+});
+route('GET', '/api/chores/plan', async (req, res) => send(res, 200, await chores.planAll()));
+route('GET', '/api/chores/balance', (req, res) => send(res, 200, chores.balance()));
+route('POST', '/api/chores/log/:id/undo', (req, res, user, p) => {
+  if (!chores.undo(Number(p.id))) return fail(res, 404, 'Rien à annuler.');
+  broadcast('chores'); send(res, 200, { ok: true });
+});
+route('GET', '/api/chores/:id', async (req, res, user, p) => {
+  const c = await chores.getOne(Number(p.id));
+  c ? send(res, 200, { chore: c }) : fail(res, 404, 'Tâche introuvable.');
+});
+route('PATCH', '/api/chores/:id', async (req, res, user, p) => {
+  if (!chores.update(Number(p.id), await readBody(req))) return fail(res, 404, 'Tâche introuvable.');
+  broadcast('chores'); send(res, 200, { chore: await chores.getOne(Number(p.id)) });
+});
+route('DELETE', '/api/chores/:id', (req, res, user, p) => { chores.remove(Number(p.id)); broadcast('chores'); send(res, 200, { ok: true }); });
+route('POST', '/api/chores/:id/done', (req, res, user, p) => {
+  const logId = chores.complete(Number(p.id), user.id);
+  if (!logId) return fail(res, 404, 'Tâche introuvable.');
+  broadcast('chores'); send(res, 200, { log_id: logId });
+});
+route('POST', '/api/chores/:id/snooze', async (req, res, user, p) => {
+  const { days } = await readBody(req);
+  chores.snooze(Number(p.id), Number(days) || 1); broadcast('chores'); send(res, 200, { ok: true });
+});
+route('PUT', '/api/chores/:id/pref', async (req, res, user, p) => {
+  const { pref } = await readBody(req);
+  chores.setPref(Number(p.id), user.id, pref); broadcast('chores'); send(res, 200, { ok: true });
+});
+route('GET', '/api/me/availability', (req, res, user) => {
+  const d = ha.today();
+  send(res, 200, { week: chores.availability(user.id), today: chores.minutesToday(user.id, d) });
+});
+route('PUT', '/api/me/availability', async (req, res, user) => {
+  const b = await readBody(req);
+  if (Array.isArray(b.week)) chores.setAvailability(user.id, b.week);
+  if (b.today !== undefined) chores.setMinutesToday(user.id, ha.today(), b.today);
+  broadcast('chores');
+  send(res, 200, { week: chores.availability(user.id), today: chores.minutesToday(user.id, ha.today()) });
+});
+
+// Résumé du matin : une notification par personne, à l'heure qu'elle a choisie
+async function morningTick() {
+  const now = ha.nowHM(); const d = ha.today();
+  for (const u of db.listUsers()) {
+    const pr = notify.prefs(u.id);
+    if (!pr.service || !pr.morning || now < pr.morning) continue;
+    if (db.getSetting('morning_sent:' + u.id) === d) continue;
+    db.setSetting('morning_sent:' + u.id, d);
+    try {
+      const p = await myPlan(u.id);
+      if (!p.items.length && !p.overflowLate) continue;
+      const names = p.items.slice(0, 5).map((c) => c.title).join(', ');
+      const msg = p.items.length ? `${p.items.length} tâche${p.items.length > 1 ? 's' : ''} (${p.used} min) : ${names}` : 'Rien de prévu pour vous aujourd\'hui.';
+      await notify.send(pr.service, 'Aujourd\'hui à la maison', msg + (p.overflowLate ? ` — ${p.overflowLate} en retard sans créneau` : ''));
+    } catch (e) { console.warn('Résumé du matin :', e.message); }
+  }
+}
+setInterval(morningTick, 60 * 1000).unref();
+
 // ---------- Notifications ----------
 route('GET', '/api/me/notify', async (req, res, user) => {
   send(res, 200, { prefs: notify.prefs(user.id), services: await notify.listNotifyServices() });
 });
 route('PUT', '/api/me/notify', async (req, res, user) => {
-  send(res, 200, { prefs: notify.setPrefs(user.id, await readBody(req)) });
+  const b = await readBody(req);
+  if (b.morning !== undefined) db.setSetting('morning_sent:' + user.id, null);
+  send(res, 200, { prefs: notify.setPrefs(user.id, b) });
 });
 route('POST', '/api/me/notify/test', async (req, res, user) => {
   const pr = notify.prefs(user.id);

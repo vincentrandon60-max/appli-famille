@@ -12,6 +12,7 @@ const LABELS = {
 const ROUTES = {
   aujourdhui: { title: "Aujourd'hui", render: renderToday },
   courses: { title: 'Courses', render: renderCourses },
+  taches: { title: 'Tâches', render: renderTaches },
   retours: { title: 'Retours', render: renderFeedback },
   nouveautes: { title: 'Nouveautés', render: renderNews },
   reglages: { title: 'Réglages', render: renderSettings },
@@ -65,7 +66,7 @@ async function renderToday(view) {
   const steps = [
     ['1', 'Socle, Aujourd\'hui, Retours', true],
     ['2', 'Courses : listes, rayons, favoris', true],
-    ['3', 'Tâches dynamiques et répartition', false],
+    ['3', 'Tâches dynamiques et répartition', true],
     ['4', 'Calendrier, congés, listes liées aux dates', false],
     ['5', 'Jardin, bricolage, carnet d\'entretien', false],
     ['6', 'Assistant IA et commande vocale', false],
@@ -79,6 +80,11 @@ async function renderToday(view) {
         <div class="big">${w.temperature ?? '–'}${esc(w.unit)}</div>
         <div class="grow">${esc(w.condition)}${w.outdoor && w.outdoor.value !== w.temperature ? `<div class="small muted">${esc(w.outdoor.name)} : ${w.outdoor.value} °C</div>` : ''}</div>
       </div></div>` : ''}
+    ${t.tasks ? `<a class="card" href="#/taches" style="display:block;text-decoration:none;color:inherit"><h2>Mes tâches du jour · ${t.tasks.used}/${t.tasks.capacity} min</h2>
+      ${t.tasks.items.length ? t.tasks.items.slice(0, 5).map((c) => `<div class="row" style="padding:4px 0"><span class="urg ${c.status === 'late' ? 'late' : c.status === 'soon' ? 'soon' : 'ok'}"></span><span class="grow">${esc(c.title)}</span><span class="small muted">${c.duration_min} min</span></div>`).join('')
+        : '<div class="muted">Rien de prévu pour vous aujourd\'hui.</div>'}
+      ${t.tasks.overflowLate ? `<div class="small" style="color:var(--bug);margin-top:6px">${t.tasks.overflowLate} tâche(s) en retard sans créneau</div>` : ''}
+    </a>` : ''}
     ${t.shopping && t.shopping.length ? `<div class="card"><h2>Courses</h2>
       ${t.shopping.map((l) => `<a class="row shop-sum" href="#/courses" data-list="${l.id}" style="text-decoration:none;color:inherit;padding:6px 0">
         <span class="grow">${esc(l.name)}</span><span class="${l.remaining ? '' : 'muted'}">${l.remaining ? `<b>${l.remaining}</b> à acheter` : 'rien à acheter'}</span><span>›</span></a>`).join('')}
@@ -223,7 +229,7 @@ async function renderNews(view) {
   const html = esc(text).split('\n').map((l) => {
     if (l.startsWith('## ')) return `<h2>${l.slice(3)}</h2>`;
     if (l.startsWith('# ')) return '';
-    if (l.startsWith('- ')) return `<li>${l.slice(2).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</li>`;
+    if (l.trim().startsWith('- ')) return `<li${l.startsWith(' ') ? ' class="sub"' : ''}>${l.trim().slice(2).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</li>`;
     return l.trim() ? `<p>${l}</p>` : '';
   }).join('').replace(/(<li>.*?<\/li>)+/g, (m) => `<ul>${m}</ul>`);
   view.innerHTML = `<div class="card md">${html}</div>`;
@@ -232,7 +238,8 @@ async function renderNews(view) {
 
 // ---------- Réglages ----------
 async function renderSettings(view) {
-  const [{ users }, nt] = await Promise.all([api('users'), api('me/notify').catch(() => ({ prefs: {}, services: [] }))]);
+  const [{ users }, nt, av] = await Promise.all([api('users'), api('me/notify').catch(() => ({ prefs: {}, services: [] })), api('me/availability')]);
+  const DAYS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
   view.innerHTML = `
     <div class="card"><h2>Mon profil</h2>
       <label class="field" for="s-name">Nom affiché</label>
@@ -245,6 +252,11 @@ async function renderSettings(view) {
       ${users.map((u) => `<div class="row" style="padding:6px 0"><span class="dot" style="background:${esc(u.color)}"></span><span>${esc(u.display_name)}</span></div>`).join('')}
       <p class="small muted">Chaque personne apparaît ici dès sa première ouverture de l'appli depuis son compte Home Assistant.</p>
     </div>
+    <div class="card"><h2>Mon temps pour les tâches</h2>
+      <p class="small muted" style="margin-top:0">Minutes disponibles par jour : le plan du jour se remplit jusque-là.</p>
+      <div class="days">${DAYS.map((d, i) => `<label><span>${d}</span><input type="text" inputmode="numeric" data-day="${i}" value="${av.week[i]}"></label>`).join('')}</div>
+      <button class="btn block" id="av-save" type="button">Enregistrer</button>
+    </div>
     <div class="card"><h2>Notifications</h2>
       ${nt.services.length ? `
         <label class="field" for="n-svc">Mon téléphone</label>
@@ -252,6 +264,8 @@ async function renderSettings(view) {
           ${nt.services.map((s) => `<option value="${esc(s)}" ${s === nt.prefs.service ? 'selected' : ''}>${esc(s.replace('mobile_app_', '').replace(/_/g, ' '))}</option>`).join('')}</select>
         <label class="row" style="margin-bottom:14px"><input type="checkbox" id="n-shop" ${nt.prefs.shopping !== false ? 'checked' : ''}>
           <span>Me prévenir quand l'autre ajoute des courses (regroupé toutes les 1 min 30)</span></label>
+        <label class="row" style="margin-bottom:14px;align-items:center"><input type="checkbox" id="n-morning-on" ${nt.prefs.morning ? 'checked' : ''}>
+          <span class="grow">Résumé de mes tâches chaque matin à</span><input type="time" id="n-morning" value="${esc(nt.prefs.morning || '07:30')}" style="width:auto;margin:0"></label>
         <div class="actions" style="margin-top:0"><button class="btn secondary grow" id="n-test" type="button">Tester</button>
           <button class="btn grow" id="n-save" type="button">Enregistrer</button></div>`
       : '<p class="small muted" style="margin:0">Aucun téléphone trouvé dans Home Assistant (appli Companion requise).</p>'}
@@ -269,13 +283,19 @@ async function renderSettings(view) {
     view.querySelectorAll('.swatch').forEach((x) => x.setAttribute('aria-pressed', String(x === s)));
   });
   if ($('#n-save')) {
-    const saveNotify = () => api('me/notify', { method: 'PUT', body: { service: $('#n-svc').value, shopping: $('#n-shop').checked } });
+    const saveNotify = () => api('me/notify', { method: 'PUT', body: {
+      service: $('#n-svc').value, shopping: $('#n-shop').checked,
+      morning: $('#n-morning-on').checked ? $('#n-morning').value : null } });
     $('#n-save').onclick = async () => { await saveNotify(); toast('Notifications enregistrées'); };
     $('#n-test').onclick = async () => {
       try { await saveNotify(); await api('me/notify/test', { method: 'POST' }); toast('Notification envoyée, regardez votre téléphone'); }
       catch (e) { toast(e.message); }
     };
   }
+  $('#av-save').onclick = async () => {
+    const week = [...view.querySelectorAll('[data-day]')].map((i) => Number(i.value) || 0);
+    await api('me/availability', { method: 'PUT', body: { week } }); toast('Temps disponible enregistré');
+  };
   $('#s-save').onclick = async () => {
     const { user } = await api('me', { method: 'PUT', body: { display_name: $('#s-name').value, color } });
     state.me = user; toast('Profil enregistré'); render();
