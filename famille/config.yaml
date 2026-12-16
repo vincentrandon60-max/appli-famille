@@ -1,5 +1,5 @@
 name: Famille
-version: "0.2.0"
+version: "0.2.1"
 slug: famille
 description: Appli familiale de Vincent et Laura — calendrier, courses, tâches, congés, jardin
 url: https://github.com/vincentrandon60-max/appli-famille
@@ -14,5 +14,6 @@ ingress_port: 8099
 ingress_stream: true
 panel_icon: mdi:home-heart
 panel_title: Famille
+panel_admin: false
 homeassistant_api: true
 backup: cold

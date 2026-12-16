@@ -1,5 +1,9 @@
 # Quoi de neuf
 
+## 0.2.1 — 16/12/2026 — Pour tous les comptes
+
+- Le menu **Famille** est maintenant visible aussi pour les comptes Home Assistant non administrateurs (comme celui de Laura).
+
 ## 0.2.0 — 16/12/2026 — Les courses
 
 - Nouvel onglet **Courses** avec trois listes de départ : Courses, Bricolage, Pharmacie. Ajoutez-en autant que vous voulez avec « ＋ ».
